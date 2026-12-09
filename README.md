@@ -140,7 +140,7 @@ Separator(
 - **Long recordings.** SAM Audio processes its whole input in one pass, so memory grows with length. aim-sep runs SAM on overlapping chunks (30 s by default) and crossfades them. If you run out of GPU memory, lower `sam_chunk_seconds` or use a smaller SAM model.
 - **Sample rates.** Demucs runs at 44.1 kHz and SAM Audio at its own rate (48 kHz); aim-sep resamples between them and back to your input's rate, and trims or pads every stem to the input's exact length.
 - **DC offset.** The Demucs stage normalises like demucs' own CLI, but splits the mixture's DC offset evenly across the stems instead of adding all of it to every stem, so the stems still sum to the mixture.
-- **Licences.** Demucs is MIT. SAM Audio and its weights are under Meta's SAM License; check it fits your use.
+- **Licences.** aim-sep is MIT (see [LICENSE](LICENSE)). Demucs is also MIT. SAM Audio and its weights are under Meta's SAM License, which aim-sep does not change; check it fits your use.
 
 ## Development
 

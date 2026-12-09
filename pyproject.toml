@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aim-sep"
+version = "0.1.0"
+description = "Instrument stem separation for music transcription: Demucs htdemucs_6s followed by text-prompted SAM Audio."
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = ["music source separation", "demucs", "sam audio", "music transcription"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+]
+dependencies = [
+    "numpy>=1.24",
+    "soundfile>=0.12",
+    "torch>=2.1",
+    "julius>=0.2.7",
+    "demucs>=4.0.1",
+    # SAM Audio is not on PyPI; it installs from Meta's repository.
+    "sam_audio @ git+https://github.com/facebookresearch/sam-audio.git",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aim_sep"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["demucs: runs the real htdemucs_6s model (downloads weights on first use)"]

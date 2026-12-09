@@ -1,0 +1,189 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import soundfile as sf
+import torch
+
+from aim_sep import Separator
+from aim_sep._audio import overlap_add, resample
+from aim_sep._sam import SamStage
+
+SOURCES_6S = ["drums", "bass", "other", "vocals", "guitar", "piano"]
+
+
+class FakeDemucs:
+    """Returns stem i as a constant (i + 1) / 10, so outputs show their route."""
+
+    def __init__(self, sources=SOURCES_6S):
+        self.sources = list(sources)
+        self.samplerate = 44100
+        self.channels = 2
+        self.calls = 0
+
+    def value(self, name):
+        return (self.sources.index(name) + 1) / 10
+
+    def __call__(self, wav, sr):
+        self.calls += 1
+        n = resample(wav[:1], sr, self.samplerate).shape[-1]
+        return {s: torch.full((2, n), self.value(s)) for s in self.sources}
+
+
+class FakeSam:
+    """Identity separator that records what it was asked."""
+
+    samplerate = 48000
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, mono, prompt):
+        assert mono.ndim == 1
+        self.calls.append((prompt, round(mono.mean().item(), 3)))
+        return mono.clone()
+
+
+def make(sources=SOURCES_6S):
+    return Separator(demucs=FakeDemucs(sources), sam=FakeSam(), device="cpu")
+
+
+def test_routing():
+    sep = make()
+    assert set(sep.demucs_stems) == {"drums", "bass", "vocals", "guitar", "piano"}
+    assert sep.route("piano") == "piano"
+    assert sep.route(" Drums ") == "drums"
+    assert sep.route("violin") == "other"
+    assert sep.route("Flute") == "other"
+
+
+def test_routing_follows_the_demucs_model():
+    sep = make(["drums", "bass", "other", "vocals"])  # 4-stem htdemucs
+    assert sep.route("piano") == "other"
+    assert sep.route("vocals") == "vocals"
+
+
+def test_separate_routes_through_demucs_then_sam():
+    sep = make()
+    mix = np.random.default_rng(0).standard_normal((2, 44100 * 2)).astype(np.float32)
+    stems, sr = sep.separate(mix, ["piano", "violin", "Flute"], sr=44100)
+
+    demucs = sep.demucs
+    assert sep.sam.calls == [
+        ("piano", demucs.value("piano")),
+        ("violin", demucs.value("other")),
+        ("flute", demucs.value("other")),
+    ]
+    assert list(stems) == ["piano", "violin", "Flute"]
+    assert np.median(stems["piano"]) == pytest.approx(demucs.value("piano"), abs=1e-4)
+    assert np.median(stems["violin"]) == pytest.approx(demucs.value("other"), abs=1e-4)
+    assert demucs.calls == 1  # one Demucs pass for all targets
+
+
+@pytest.mark.parametrize("sr", [16000, 22050, 44100, 48000])
+@pytest.mark.parametrize("layout", ["mono", "channels_first", "channels_last"])
+def test_output_is_mono_float32_at_input_rate_and_length(sr, layout):
+    n = int(sr * 1.37)
+    x = np.random.default_rng(1).standard_normal((2, n)).astype(np.float32)
+    x = {"mono": x[0], "channels_first": x, "channels_last": x.T}[layout]
+    stems, out_sr = make().separate(x, ["bass", "cello"], sr=sr)
+    assert out_sr == sr
+    for est in stems.values():
+        assert est.dtype == np.float32
+        assert est.shape == (n,)
+
+
+def test_file_input(tmp_path):
+    path = tmp_path / "mix.wav"
+    sf.write(path, np.zeros((22050, 2), dtype=np.float32) + 0.01, 22050)
+    stems, sr = make().separate(path, "piano")
+    assert sr == 22050
+    assert list(stems) == ["piano"]
+    assert stems["piano"].shape == (22050,)
+
+
+def test_bad_arguments():
+    sep = make()
+    x = np.zeros(1000, dtype=np.float32)
+    with pytest.raises(ValueError):
+        sep.separate(x, [], sr=44100)
+    with pytest.raises(ValueError):
+        sep.separate(x, ["piano", "  "], sr=44100)
+    with pytest.raises(ValueError):
+        sep.separate(x, ["piano"])  # array without sr
+    with pytest.raises(ValueError):
+        sep.separate(np.zeros(0, dtype=np.float32), ["piano"], sr=44100)
+
+
+def test_overlap_add_identity_is_exact():
+    x = torch.randn(10_000)
+    y = overlap_add(x, chunk=3000, overlap=500, fn=lambda seg: seg)
+    assert y.shape == x.shape
+    assert torch.allclose(y, x, atol=1e-6)
+
+
+def test_overlap_add_fixes_chunk_lengths():
+    x = torch.randn(7001)
+    y = overlap_add(x, chunk=2000, overlap=300,
+                    fn=lambda seg: torch.cat([seg, torch.zeros(3)]))
+    assert torch.allclose(y, x, atol=1e-6)
+    y = overlap_add(x, chunk=None, overlap=0, fn=lambda seg: seg[:-5])
+    assert y.shape == x.shape
+
+
+def test_sam_stage_matches_sam_audio_api():
+    """SAM Audio's processor wants (channels, time) tensors at its own rate and
+    returns result.target as a list of 1-D tensors, one per batch item."""
+    rate = 48000
+
+    class Batch:
+        def __init__(self, audio):
+            self.audio = audio
+
+        def to(self, device):
+            return self
+
+    class Processor:
+        audio_sampling_rate = rate
+
+        def __init__(self):
+            self.calls = []
+
+        def __call__(self, descriptions, audios):
+            assert len(audios) == 1 and audios[0].ndim == 2 and audios[0].shape[0] == 1
+            self.calls.append(descriptions[0])
+            return Batch(audios[0])
+
+    class Model:
+        def separate(self, batch, predict_spans, reranking_candidates):
+            target = batch.audio[0] * 0.5
+            return SimpleNamespace(target=[torch.cat([target, torch.zeros(7)])])
+
+    proc = Processor()
+    stage = SamStage(Model(), proc, chunk_seconds=1.0, overlap_seconds=0.1)
+    x = torch.randn(int(rate * 2.5))
+    y = stage(x, "violin")
+    assert y.shape == x.shape
+    assert torch.allclose(y, x * 0.5, atol=1e-6)
+    assert proc.calls == ["violin"] * 3  # 2.5 s in 1 s chunks with overlap
+
+
+@pytest.mark.demucs
+def test_demucs_stems_keep_the_mixture_dc_offset():
+    """The DC fix: stems carry mean / n_stems each, so their sum keeps the
+    mixture's offset instead of n_stems times it (demucs' CLI behaviour)."""
+    pytest.importorskip("demucs")
+    from aim_sep._demucs import DemucsStage
+
+    try:
+        stage = DemucsStage.load("htdemucs_6s", device="cpu")
+    except Exception as exc:  # no weights and no network
+        pytest.skip(f"could not load htdemucs_6s: {exc}")
+    rng = np.random.default_rng(0)
+    dc = 0.1
+    mix = torch.from_numpy(0.1 * rng.standard_normal((2, 44100 * 3)).astype(np.float32)) + dc
+    stems = stage(mix, 44100)
+    assert list(stems) == SOURCES_6S
+    total = sum(stems.values())
+    assert total.shape == mix.shape
+    assert abs(total.mean().item() - dc) < 0.02

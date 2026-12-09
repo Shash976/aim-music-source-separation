@@ -12,8 +12,20 @@ from ._demucs import DemucsStage
 from ._sam import SamStage
 
 DEFAULT_DEMUCS_MODEL = "htdemucs_6s"
-DEFAULT_SAM_MODEL = "facebook/sam-audio-large"
+DEFAULT_SAM_MODEL = "large"
 FALLBACK_STEM = "other"
+
+# Short names for SAM Audio's released checkpoints. Any other value is used
+# as a Hugging Face model id or local path as-is.
+SAM_MODELS = {
+    size: f"facebook/sam-audio-{size}"
+    for size in ("small", "base", "large", "small-tv", "base-tv", "large-tv")
+}
+
+
+def resolve_sam_model(name: str) -> str:
+    """Map a short SAM Audio name ("small", "large-tv", ...) to its HF id."""
+    return SAM_MODELS.get(name.strip().lower(), name)
 
 
 class Separator:
@@ -27,9 +39,12 @@ class Separator:
       -> SAM with the target as prompt
 
     Args:
-        demucs_model: Demucs pretrained model name.
-        sam_model: SAM Audio checkpoint on Hugging Face (gated: request
-            access on the model page, then `hf auth login`).
+        demucs_model: Demucs pretrained model name, e.g. "htdemucs_6s",
+            "htdemucs", "htdemucs_ft". Routing follows the model's stems.
+        sam_model: SAM Audio checkpoint: "small", "base", "large" or a
+            "-tv" variant ("large-tv"), or any Hugging Face id / local path.
+            The checkpoints are gated: request access on the model page,
+            then `hf auth login`.
         device: "cuda", "cpu", ...; defaults to CUDA when available.
         demucs_segment: Demucs chunk length in seconds; lower it if VRAM runs
             out (htdemucs models allow at most 7.8).
@@ -62,7 +77,7 @@ class Separator:
         self.demucs = demucs if demucs is not None else DemucsStage.load(
             demucs_model, device=self.device, segment=demucs_segment)
         self.sam = sam if sam is not None else SamStage.load(
-            sam_model, device=self.device,
+            resolve_sam_model(sam_model), device=self.device,
             chunk_seconds=sam_chunk_seconds, overlap_seconds=sam_overlap_seconds,
             predict_spans=predict_spans, reranking_candidates=reranking_candidates)
         if FALLBACK_STEM not in self.demucs.sources:

@@ -57,6 +57,15 @@ def test_routing():
     assert sep.route("Flute") == "other"
 
 
+def test_sam_model_short_names():
+    from aim_sep.separator import resolve_sam_model
+
+    assert resolve_sam_model("small") == "facebook/sam-audio-small"
+    assert resolve_sam_model("Large-TV") == "facebook/sam-audio-large-tv"
+    assert resolve_sam_model("facebook/sam-audio-base") == "facebook/sam-audio-base"
+    assert resolve_sam_model("C:/models/my-sam") == "C:/models/my-sam"
+
+
 def test_routing_follows_the_demucs_model():
     sep = make(["drums", "bass", "other", "vocals"])  # 4-stem htdemucs
     assert sep.route("piano") == "other"

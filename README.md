@@ -26,19 +26,20 @@ Demucs runs once per call however many targets you ask for, and targets that sha
 
 ### You need
 
-- **Python 3.11 or newer** (`python --version`).
+- **Python 3.11 or 3.12. Not 3.13 or newer.** Some of SAM Audio's dependencies require numpy 1.x, which doesn't install on Python 3.13+. You can keep a newer Python for everything else; on Windows, `py -0` lists the versions you have, and [python.org](https://www.python.org/downloads/) has 3.11 and 3.12 installers.
 - **Git** (`git --version`). pip uses it to fetch this package and SAM Audio from GitHub.
 - **An NVIDIA GPU** is strongly recommended. CPU works but is slow.
 - **A Hugging Face account with access to SAM Audio.** The weights are gated: open [facebook/sam-audio-large](https://huggingface.co/facebook/sam-audio-large), log in and request access. Approval can take a while, so do this first.
 
 ### Steps
 
-Run these in a terminal, in the folder where you want the environment. The commands are for Windows PowerShell; on Linux or macOS the only difference is step 2.
+Run these in a terminal, in the folder where you want the environment. The commands are for Windows PowerShell; Linux and macOS differences are noted under steps 1 and 2.
 
-1. Make a virtual environment, so nothing touches your other projects:
+1. Make a virtual environment with Python 3.11 (or 3.12), so nothing touches your other projects:
    ```
-   python -m venv .venv
+   py -3.11 -m venv .venv
    ```
+   On Linux or macOS: `python3.11 -m venv .venv`
 2. Activate it (do this again in every new terminal):
    ```
    .venv\Scripts\activate
@@ -145,6 +146,7 @@ Separator(
 
 - **Long recordings.** SAM Audio processes its whole input in one pass, so memory grows with length. aim-sep runs SAM on overlapping chunks (30 s by default) and crossfades them. If you run out of GPU memory, lower `sam_chunk_seconds` or use a smaller SAM model.
 - **Sample rates.** Demucs runs at 44.1 kHz and SAM Audio at its own rate (48 kHz); aim-sep resamples between them and back to your input's rate, and trims or pads every stem to the input's exact length.
+- **Warnings you can ignore.** Importing SAM Audio may print `xFormers can't load C++/CUDA extensions` (and a `pynvml` deprecation warning). SAM Audio only needs xformers to be importable; it does its attention with PyTorch's own kernels, so separation is unaffected. aim-sep pins `xformers<0.0.36` because 0.0.36 breaks SAM Audio's import on a normal pip install.
 - **Repeatability.** By default Demucs applies a random time shift on each run (as its own CLI does), so two runs on the same file differ slightly. For identical output every time, for example when scoring a transcription system, use `Separator(demucs_shifts=0)`.
 - **Integer audio.** Arrays of 16- or 32-bit integer samples are scaled to [-1, 1]; float arrays are used as they are.
 - **DC offset.** The Demucs stage normalises like demucs' own CLI, but splits the mixture's DC offset evenly across the stems instead of adding all of it to every stem, so the stems still sum to the mixture.

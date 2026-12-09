@@ -7,7 +7,9 @@ name = "aim-sep"
 version = "0.1.0"
 description = "Instrument stem separation for music transcription: Demucs htdemucs_6s followed by text-prompted SAM Audio."
 readme = "README.md"
-requires-python = ">=3.11"
+# SAM Audio's dependencies (laion-clap, datatrove) pin numpy<2, which has no
+# Python 3.13+ wheels; a source build of it crashes on import.
+requires-python = ">=3.11,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["music source separation", "demucs", "sam audio", "music transcription"]
@@ -23,6 +25,11 @@ dependencies = [
     "demucs>=4.1",  # 4.0.1 pins torchaudio<2.1, which clashes with SAM Audio
     # SAM Audio is not on PyPI; it installs from Meta's repository.
     "sam_audio @ git+https://github.com/facebookresearch/sam-audio.git",
+    # SAM Audio imports perception-models, which imports xformers.ops.AttentionBias.
+    # xformers 0.0.36 only provides it with a real `mslk` build, which pip can't
+    # get from PyPI and which has no Windows builds. SAM itself uses PyTorch's
+    # own attention, so 0.0.35 is enough even when its kernels don't load.
+    "xformers<0.0.36",
 ]
 
 [project.optional-dependencies]

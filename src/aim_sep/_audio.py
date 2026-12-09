@@ -19,7 +19,7 @@ def load_audio(audio: AudioInput, sr: int | None = None) -> tuple[torch.Tensor, 
 
     `audio` is either a path to anything soundfile can read, or an array or
     tensor shaped (time,), (channels, time) or (time, channels), in which
-    case `sr` is required.
+    case `sr` is required. Integer PCM arrays are scaled to [-1, 1].
     """
     if isinstance(audio, (str, os.PathLike)):
         if sr is not None:
@@ -30,9 +30,11 @@ def load_audio(audio: AudioInput, sr: int | None = None) -> tuple[torch.Tensor, 
         if sr is None:
             raise ValueError("pass sr= when giving audio as an array")
         if isinstance(audio, torch.Tensor):
-            wav = audio.detach().to("cpu", torch.float32)
-        else:
-            wav = torch.from_numpy(np.asarray(audio, dtype=np.float32))
+            audio = audio.detach().cpu().numpy()
+        arr = np.asarray(audio)
+        if np.issubdtype(arr.dtype, np.integer):
+            arr = arr.astype(np.float32) / float(np.iinfo(arr.dtype).max + 1)
+        wav = torch.from_numpy(np.array(arr, dtype=np.float32))
         if wav.ndim == 1:
             wav = wav[None]
         elif wav.ndim != 2:

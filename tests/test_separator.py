@@ -111,6 +111,34 @@ def test_file_input(tmp_path):
     assert stems["piano"].shape == (22050,)
 
 
+def test_repeated_prompts_run_sam_once():
+    sep = make()
+    stems, _ = sep.separate(np.zeros(4410, dtype=np.float32), ["Piano", "piano", "piano"], sr=44100)
+    assert list(stems) == ["Piano", "piano"]
+    assert [p for p, _ in sep.sam.calls] == ["piano"]
+    assert stems["Piano"] is not stems["piano"]
+
+
+def test_integer_pcm_is_scaled():
+    sep = make()
+    x = np.full(4410, 16384, dtype=np.int16)  # half of int16 full scale
+    sep.separate(x, ["piano"], sr=44100)
+    # FakeDemucs ignores its input, so check the loader directly
+    from aim_sep._audio import load_audio
+
+    wav, _ = load_audio(x, sr=44100)
+    assert wav.max().item() == pytest.approx(0.5)
+    wav, _ = load_audio(torch.from_numpy(x.astype(np.int32) * 65536), sr=44100)
+    assert wav.max().item() == pytest.approx(0.5)
+
+
+def test_bad_sam_chunk_settings():
+    with pytest.raises(ValueError):
+        SamStage(object(), SimpleNamespace(audio_sampling_rate=48000), chunk_seconds=0)
+    with pytest.raises(ValueError):
+        SamStage(object(), SimpleNamespace(audio_sampling_rate=48000), overlap_seconds=-1)
+
+
 def test_bad_arguments():
     sep = make()
     x = np.zeros(1000, dtype=np.float32)
@@ -185,7 +213,7 @@ def test_demucs_stems_keep_the_mixture_dc_offset():
     from aim_sep._demucs import DemucsStage
 
     try:
-        stage = DemucsStage.load("htdemucs_6s", device="cpu")
+        stage = DemucsStage.load("htdemucs_6s", device="cpu", shifts=0)
     except Exception as exc:  # no weights and no network
         pytest.skip(f"could not load htdemucs_6s: {exc}")
     rng = np.random.default_rng(0)
@@ -196,3 +224,6 @@ def test_demucs_stems_keep_the_mixture_dc_offset():
     total = sum(stems.values())
     assert total.shape == mix.shape
     assert abs(total.mean().item() - dc) < 0.02
+    # shifts=0 turns off demucs' random time shift, so reruns match exactly
+    again = stage(mix, 44100)
+    assert all(torch.equal(stems[s], again[s]) for s in SOURCES_6S)

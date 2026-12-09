@@ -44,6 +44,11 @@ Run these in a terminal, in the folder where you want the environment. The comma
    .venv\Scripts\activate
    ```
    On Linux or macOS: `source .venv/bin/activate`
+
+   If PowerShell says running scripts is disabled, allow local scripts for your user once, then activate again:
+   ```
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
 3. Install PyTorch with CUDA **before** anything else. Plain `pip install torch` on Windows gives a CPU-only build. This is the CUDA 12.8 build; if your driver needs another, get the command from [pytorch.org](https://pytorch.org/get-started/locally/) (Pip, your CUDA version):
    ```
    pip install torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cu128
@@ -126,6 +131,7 @@ Separator(
     sam_model="large",          # see "Choosing models"
     device=None,                # "cuda" when available, else "cpu"
     demucs_segment=None,        # seconds per Demucs chunk; lower it if VRAM runs out (max 7.8)
+    demucs_shifts=1,            # 0 = identical output on every run (see Notes)
     sam_chunk_seconds=30.0,     # SAM runs on 30 s chunks, crossfaded; None = whole stem at once
     sam_overlap_seconds=2.0,
     predict_spans=False,        # SAM options: better quality, slower, more memory
@@ -139,6 +145,8 @@ Separator(
 
 - **Long recordings.** SAM Audio processes its whole input in one pass, so memory grows with length. aim-sep runs SAM on overlapping chunks (30 s by default) and crossfades them. If you run out of GPU memory, lower `sam_chunk_seconds` or use a smaller SAM model.
 - **Sample rates.** Demucs runs at 44.1 kHz and SAM Audio at its own rate (48 kHz); aim-sep resamples between them and back to your input's rate, and trims or pads every stem to the input's exact length.
+- **Repeatability.** By default Demucs applies a random time shift on each run (as its own CLI does), so two runs on the same file differ slightly. For identical output every time, for example when scoring a transcription system, use `Separator(demucs_shifts=0)`.
+- **Integer audio.** Arrays of 16- or 32-bit integer samples are scaled to [-1, 1]; float arrays are used as they are.
 - **DC offset.** The Demucs stage normalises like demucs' own CLI, but splits the mixture's DC offset evenly across the stems instead of adding all of it to every stem, so the stems still sum to the mixture.
 - **Licences.** aim-sep is MIT (see [LICENSE](LICENSE)). Demucs is also MIT. SAM Audio and its weights are under Meta's SAM License, which aim-sep does not change; check it fits your use.
 

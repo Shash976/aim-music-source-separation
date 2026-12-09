@@ -48,6 +48,9 @@ class Separator:
         device: "cuda", "cpu", ...; defaults to CUDA when available.
         demucs_segment: Demucs chunk length in seconds; lower it if VRAM runs
             out (htdemucs models allow at most 7.8).
+        demucs_shifts: random time shifts Demucs averages over. 1 (the
+            demucs CLI default) means repeated runs differ slightly; 0 makes
+            them identical; more is slower and slightly better.
         sam_chunk_seconds: SAM runs on chunks this long, crossfaded, so long
             recordings fit in memory. None runs SAM on the whole stem at once.
         sam_overlap_seconds: crossfade length between SAM chunks.
@@ -64,6 +67,7 @@ class Separator:
         device: str | torch.device | None = None,
         *,
         demucs_segment: float | None = None,
+        demucs_shifts: int = 1,
         sam_chunk_seconds: float | None = 30.0,
         sam_overlap_seconds: float = 2.0,
         predict_spans: bool = False,
@@ -75,7 +79,7 @@ class Separator:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = torch.device(device)
         self.demucs = demucs if demucs is not None else DemucsStage.load(
-            demucs_model, device=self.device, segment=demucs_segment)
+            demucs_model, device=self.device, segment=demucs_segment, shifts=demucs_shifts)
         self.sam = sam if sam is not None else SamStage.load(
             resolve_sam_model(sam_model), device=self.device,
             chunk_seconds=sam_chunk_seconds, overlap_seconds=sam_overlap_seconds,
@@ -127,15 +131,20 @@ class Separator:
             torch.cuda.empty_cache()
 
         sam_inputs: dict[str, torch.Tensor] = {}
+        by_prompt: dict[str, np.ndarray] = {}  # "Piano" and "piano" share one SAM run
         out: dict[str, np.ndarray] = {}
         for target in targets:
-            source = self.route(target)
-            if source not in sam_inputs:
-                mono = stems[source].mean(0)
-                sam_inputs[source] = resample(mono, self.demucs.samplerate, self.sam.samplerate)
-            est = self.sam(sam_inputs[source], _prompt(target))
-            est = fit_length(resample(est, self.sam.samplerate, rate), length)
-            out[target] = est.numpy().astype(np.float32, copy=False)
+            prompt = _prompt(target)
+            if prompt not in by_prompt:
+                source = self.route(target)
+                if source not in sam_inputs:
+                    mono = stems[source].mean(0)
+                    sam_inputs[source] = resample(mono, self.demucs.samplerate, self.sam.samplerate)
+                est = self.sam(sam_inputs[source], prompt)
+                est = fit_length(resample(est, self.sam.samplerate, rate), length)
+                by_prompt[prompt] = out[target] = est.numpy().astype(np.float32, copy=False)
+            elif target not in out:
+                out[target] = by_prompt[prompt].copy()
         return out, rate
 
 

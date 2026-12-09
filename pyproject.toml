@@ -20,7 +20,7 @@ dependencies = [
     "soundfile>=0.12",
     "torch>=2.1",
     "julius>=0.2.7",
-    "demucs>=4.0.1",
+    "demucs>=4.1",  # 4.0.1 pins torchaudio<2.1, which clashes with SAM Audio
     # SAM Audio is not on PyPI; it installs from Meta's repository.
     "sam_audio @ git+https://github.com/facebookresearch/sam-audio.git",
 ]

@@ -19,6 +19,10 @@ class SamStage:
     def __init__(self, model, processor, device: str | torch.device = "cpu", *,
                  chunk_seconds: float | None = 30.0, overlap_seconds: float = 2.0,
                  predict_spans: bool = False, reranking_candidates: int = 1):
+        if chunk_seconds is not None and chunk_seconds <= 0:
+            raise ValueError(f"sam_chunk_seconds must be positive or None, got {chunk_seconds}")
+        if overlap_seconds < 0:
+            raise ValueError(f"sam_overlap_seconds must be >= 0, got {overlap_seconds}")
         self.model = model
         self.processor = processor
         self.device = torch.device(device)

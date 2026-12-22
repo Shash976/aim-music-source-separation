@@ -20,8 +20,9 @@ classifiers = [
 dependencies = [
     "numpy>=1.24",
     "soundfile>=0.12",
-    "torch>=2.1",
+    "torch>=2.1,<2.16",  # 2.16 removed torch.jit.script, which SAM Audio's codec uses
     "julius>=0.2.7",
+    "huggingface_hub",
     "demucs>=4.1",  # 4.0.1 pins torchaudio<2.1, which clashes with SAM Audio
     # SAM Audio is not on PyPI; it installs from Meta's repository.
     "sam_audio @ git+https://github.com/facebookresearch/sam-audio.git",
@@ -29,11 +30,21 @@ dependencies = [
     # xformers 0.0.36 only provides it with a real `mslk` build, which pip can't
     # get from PyPI and which has no Windows builds. SAM itself uses PyTorch's
     # own attention, so 0.0.35 is enough even when its kernels don't load.
-    "xformers<0.0.36",
+    # On macOS neither version works; _mac.py covers for it there.
+    "xformers<0.0.36; sys_platform != 'darwin'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+
+[tool.uv]
+# perception-models requires both of these. decord has no Apple Silicon wheels,
+# and only benchmark scripts import it; for xformers see above. pip has no
+# equivalent of this setting, so Macs install with uv.
+override-dependencies = [
+    "decord; sys_platform != 'darwin'",
+    "xformers<0.0.36; sys_platform != 'darwin'",
+]
 
 [tool.hatch.metadata]
 allow-direct-references = true

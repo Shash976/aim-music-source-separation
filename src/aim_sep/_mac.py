@@ -40,19 +40,27 @@ def _module(name: str) -> ModuleType:
     return module
 
 
-def _forget(package: str) -> None:
-    for name in [m for m in sys.modules if m == package or m.startswith(package + ".")]:
+def _loaded(package: str) -> dict[str, ModuleType]:
+    return {name: module for name, module in sys.modules.items()
+            if name == package or name.startswith(package + ".")}
+
+
+def _restore(package: str, modules: dict[str, ModuleType]) -> None:
+    for name in _loaded(package):
         del sys.modules[name]
+    sys.modules.update(modules)
 
 
 @contextmanager
 def sam_audio_imports():
     """While active on macOS, packages in _OPTIONAL that can't be imported, or
-    lack a needed name, are replaced by placeholders that raise if used. Does nothing elsewhere."""
-    replaced = []
+    lack a needed name, are replaced by placeholders that raise if used. On exit,
+    modules that were already imported are put back. Does nothing elsewhere."""
+    replaced = {}  # package -> its modules that were imported before
     try:
         if sys.platform == "darwin":
             for package, submodules in _OPTIONAL.items():
+                before = _loaded(package)
                 try:
                     for name, attrs in submodules.items():
                         module = importlib.import_module(name)
@@ -60,8 +68,8 @@ def sam_audio_imports():
                             getattr(module, attr)
                     continue
                 except (ImportError, AttributeError, OSError, RuntimeError):
-                    _forget(package)  # drop what a failed import left behind
-                replaced.append(package)
+                    replaced[package] = before
+                    _restore(package, {})  # also drops what a failed import left behind
                 sys.modules[package] = parent = _module(package)
                 for name, attrs in submodules.items():
                     sys.modules[name] = child = _module(name)
@@ -70,5 +78,5 @@ def sam_audio_imports():
                         setattr(child, attr, _placeholder(package, attr))
         yield
     finally:
-        for package in replaced:
-            _forget(package)
+        for package, before in replaced.items():
+            _restore(package, before)

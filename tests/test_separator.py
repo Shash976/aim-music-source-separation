@@ -234,6 +234,9 @@ def test_mac_placeholders_cover_missing_names(monkeypatch):
     monkeypatch.setattr(_mac, "_OPTIONAL", {"aim_sep_old": {"aim_sep_old.ops": ["Thing"]}})
     with _mac.sam_audio_imports():
         assert importlib.import_module("aim_sep_old.ops").Thing
+    # Code that imported the real package earlier must keep sharing it.
+    assert sys.modules["aim_sep_old"] is package
+    assert sys.modules["aim_sep_old.ops"] is ops
 
 
 def test_mac_placeholders_do_nothing_elsewhere(monkeypatch):

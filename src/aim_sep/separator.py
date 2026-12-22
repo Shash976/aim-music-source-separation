@@ -45,7 +45,8 @@ class Separator:
             "-tv" variant ("large-tv"), or any Hugging Face id / local path.
             The checkpoints are gated: request access on the model page,
             then `hf auth login`.
-        device: "cuda", "cpu", ...; defaults to CUDA when available.
+        device: "cuda", "mps", "cpu", ...; defaults to CUDA, then Apple's
+            MPS, then CPU, whichever is available first.
         demucs_segment: Demucs chunk length in seconds; lower it if VRAM runs
             out (htdemucs models allow at most 7.8).
         demucs_shifts: random time shifts Demucs averages over. 1 (the
@@ -76,7 +77,7 @@ class Separator:
         sam: SamStage | None = None,
     ):
         if device is None:
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = _default_device()
         self.device = torch.device(device)
         self.demucs = demucs if demucs is not None else DemucsStage.load(
             demucs_model, device=self.device, segment=demucs_segment, shifts=demucs_shifts)
@@ -129,6 +130,8 @@ class Separator:
         stems = self.demucs(wav, rate)  # one Demucs pass serves every target
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+        elif self.device.type == "mps":
+            torch.mps.empty_cache()
 
         sam_inputs: dict[str, torch.Tensor] = {}
         by_prompt: dict[str, np.ndarray] = {}  # "Piano" and "piano" share one SAM run
@@ -146,6 +149,12 @@ class Separator:
             elif target not in out:
                 out[target] = by_prompt[prompt].copy()
         return out, rate
+
+
+def _default_device() -> str:
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def _prompt(target: str) -> str:

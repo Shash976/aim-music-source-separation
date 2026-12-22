@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 import torch
+from huggingface_hub import snapshot_download
 
 from ._audio import fit_length, overlap_add
+from ._mac import sam_audio_imports
 
 
 class SamStage:
@@ -34,17 +38,36 @@ class SamStage:
 
     @classmethod
     def load(cls, model_id: str = "facebook/sam-audio-large",
-             device: str | torch.device = "cpu", **kwargs) -> "SamStage":
+             device: str | torch.device = "cpu", *, predict_spans: bool = False,
+             reranking_candidates: int = 1, **kwargs) -> "SamStage":
         try:
-            from sam_audio import SAMAudio, SAMAudioProcessor
+            with sam_audio_imports():
+                from sam_audio import SAMAudio, SAMAudioProcessor
         except ImportError as exc:
             raise ImportError(
                 "SAM Audio is not installed: "
                 "pip install git+https://github.com/facebookresearch/sam-audio.git"
             ) from exc
-        processor = SAMAudioProcessor.from_pretrained(model_id)
-        model = SAMAudio.from_pretrained(model_id).to(device).eval()
-        return cls(model, processor, device=device, **kwargs)
+        # SAM Audio's loader requires `proxies` and `resume_download`, which
+        # huggingface_hub 1.x removed: from_pretrained() no longer passes them
+        # and snapshot_download() rejects them. So download here, then call the
+        # loader directly on the local folder, where it ignores both.
+        path = model_id if os.path.isdir(model_id) else snapshot_download(model_id)
+        processor = SAMAudioProcessor.from_pretrained(path)
+        # The checkpoints' configs also name helper models, which SAM Audio
+        # downloads and keeps in memory even when unused. Load only what these
+        # options need; the visual ranker is for video, which aim-sep never has.
+        skip = {"visual_ranker": None}
+        if reranking_candidates <= 1:
+            skip["text_ranker"] = None
+        if not predict_spans:
+            skip["span_predictor"] = None
+        model = SAMAudio._from_pretrained(
+            model_id=path, cache_dir=None, force_download=False, proxies=None,
+            resume_download=False, local_files_only=True, token=None, **skip)
+        model = model.to(device).eval()
+        return cls(model, processor, device=device, predict_spans=predict_spans,
+                   reranking_candidates=reranking_candidates, **kwargs)
 
     def __call__(self, mono: torch.Tensor, prompt: str) -> torch.Tensor:
         """Separate `prompt` from a 1-D signal at `self.samplerate`.

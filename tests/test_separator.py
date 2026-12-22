@@ -1,11 +1,13 @@
-from types import SimpleNamespace
+import importlib
+import sys
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
 import torch
 
-from aim_sep import Separator
+from aim_sep import Separator, _mac
 from aim_sep._audio import overlap_add, resample
 from aim_sep._sam import SamStage
 
@@ -203,6 +205,73 @@ def test_sam_stage_matches_sam_audio_api():
     assert y.shape == x.shape
     assert torch.allclose(y, x * 0.5, atol=1e-6)
     assert proc.calls == ["violin"] * 3  # 2.5 s in 1 s chunks with overlap
+
+
+@pytest.mark.parametrize("cuda, mps, expected", [
+    (True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")])
+def test_default_device(monkeypatch, cuda, mps, expected):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+    assert Separator(demucs=FakeDemucs(), sam=FakeSam()).device.type == expected
+
+
+def test_mac_placeholders_are_temporary(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(_mac, "_OPTIONAL", {"aim_sep_missing": {"aim_sep_missing.ops": ["Thing"]}})
+    with _mac.sam_audio_imports():
+        thing = importlib.import_module("aim_sep_missing.ops").Thing
+    with pytest.raises(RuntimeError, match="not available"):
+        thing()
+    assert not any(m.startswith("aim_sep_missing") for m in sys.modules)
+
+
+def test_mac_placeholders_cover_missing_names(monkeypatch):
+    """xformers 0.0.36 imports fine but has no AttentionBias."""
+    package, ops = ModuleType("aim_sep_old"), ModuleType("aim_sep_old.ops")
+    monkeypatch.setitem(sys.modules, "aim_sep_old", package)
+    monkeypatch.setitem(sys.modules, "aim_sep_old.ops", ops)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(_mac, "_OPTIONAL", {"aim_sep_old": {"aim_sep_old.ops": ["Thing"]}})
+    with _mac.sam_audio_imports():
+        assert importlib.import_module("aim_sep_old.ops").Thing
+
+
+def test_mac_placeholders_do_nothing_elsewhere(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(_mac, "_OPTIONAL", {"aim_sep_missing": {"aim_sep_missing.ops": ["Thing"]}})
+    with _mac.sam_audio_imports(), pytest.raises(ImportError):
+        importlib.import_module("aim_sep_missing.ops")
+
+
+@pytest.mark.parametrize("options, skipped", [
+    ({}, {"visual_ranker", "text_ranker", "span_predictor"}),
+    ({"predict_spans": True}, {"visual_ranker", "text_ranker"}),
+    ({"reranking_candidates": 4}, {"visual_ranker", "span_predictor"}),
+])
+def test_sam_load_skips_unused_helper_models(monkeypatch, tmp_path, options, skipped):
+    seen = {}
+
+    class Model(torch.nn.Module):
+        @classmethod
+        def _from_pretrained(cls, **kwargs):
+            seen.update(kwargs)
+            return cls()
+
+    class Processor:
+        audio_sampling_rate = 48000
+
+        @classmethod
+        def from_pretrained(cls, path):
+            return cls()
+
+    fake = ModuleType("sam_audio")
+    fake.SAMAudio, fake.SAMAudioProcessor = Model, Processor
+    monkeypatch.setitem(sys.modules, "sam_audio", fake)
+    stage = SamStage.load(str(tmp_path), **options)
+    helpers = {"visual_ranker", "text_ranker", "span_predictor"}
+    assert {k for k in helpers if k in seen and seen[k] is None} == skipped
+    assert stage.predict_spans == options.get("predict_spans", False)
+    assert stage.reranking_candidates == options.get("reranking_candidates", 1)
 
 
 @pytest.mark.demucs

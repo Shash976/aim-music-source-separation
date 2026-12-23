@@ -89,7 +89,7 @@ Memory is shared with the rest of the system, so pick a smaller SAM model than t
 sep = Separator(sam_model="base")
 ```
 
-On a 24 GB M5 Pro, `base` took about 30 s per target for a 30 s clip. Memory peaked at about 21 GB, Demucs included, so close other large apps first. If that is too much, `sam_chunk_seconds=20` peaked at about 17 GB. Avoid going much lower: with 10 s chunks SAM often returned the wrong instrument (see [Notes](#notes)). `large` is a 15 GB checkpoint and is untested on a Mac. `predict_spans=True` and `reranking_candidates` above 1 load extra models and are untested on MPS.
+On a 24 GB M5 Pro, `base` took about 30 s per target for a 30 s clip. Memory peaked at about 21 GB, Demucs included, so close other large apps first. If that is too much, `sam_chunk_seconds=20` peaked at about 17 GB. Avoid going much lower: with 10 s chunks SAM often returned the wrong instrument (see [Notes](#notes)). `large` also runs but needs about 28 GB, so with 24 GB it spills onto disk: a 30 s clip took between 1.5 and 15 minutes per target. `predict_spans=True` and `reranking_candidates` above 1 load extra models and are untested on MPS.
 
 ### First run
 
